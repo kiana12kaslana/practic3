@@ -7,23 +7,18 @@ on:
 
 jobs:
   deploy-and-test:
-    runs-on: self-hosted # Критерий 1: Self-Hosted Runner
+    runs-on: self-hosted
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Create .env file from secrets # Критерий 3: Секреты в .env
+      - name: Create .env file from secrets
         shell: pwsh
         run: |
-          @"
-          DB_USER=${{ secrets.DB_USER }}
-          DB_PASSWORD=${{ secrets.DB_PASSWORD }}
-          DB_NAME=${{ secrets.DB_NAME }}
-          HTTP_PORT=${{ secrets.HTTP_PORT }}
-          "@ | Out-File -FilePath .env -Encoding utf8
+          "DB_USER=${{ secrets.DB_USER }}`nDB_PASSWORD=${{ secrets.DB_PASSWORD }}`nDB_NAME=${{ secrets.DB_NAME }}`nHTTP_PORT=${{ secrets.HTTP_PORT }}" | Out-File -FilePath .env -Encoding utf8
 
-      - name: Deploy with Docker Compose # Критерий 2: Запуск Docker Compose
+      - name: Deploy with Docker Compose
         shell: pwsh
         run: |
           docker-compose down -v
@@ -31,7 +26,7 @@ jobs:
           Start-Sleep -Seconds 15
           docker-compose ps
 
-      - name: Verify containers are running # Критерий 2: Проверка статуса
+      - name: Verify containers are running
         shell: pwsh
         run: |
           $status = docker-compose ps
@@ -42,21 +37,17 @@ jobs:
             exit 1
           }
 
-      - name: Run application tests # Критерий 4: Тестирование приложения и БД
+      - name: Run application tests
         shell: pwsh
         run: |
           $port = "${{ secrets.HTTP_PORT }}"
           if ([string]::IsNullOrEmpty($port)) { $port = "8080" }
 
-          # 1. Проверка веб-интерфейса
           $web = Invoke-WebRequest -Uri "http://localhost:$port/" -UseBasicParsing
           if ($web.StatusCode -ne 200) { exit 1 }
           Write-Host "Frontend is healthy"
 
-          # 2. Получение количества записей из БД
           $dbCount = (docker-compose exec -T db psql -U "${{ secrets.DB_USER }}" -d "${{ secrets.DB_NAME }}" -t -c "SELECT COUNT(*) FROM items;").Trim()
-
-          # 3. Получение данных через API и подсчет элементов
           $apiItems = Invoke-RestMethod -Uri "http://localhost:$port/api/items"
           $apiCount = $apiItems.Count
 
@@ -70,23 +61,16 @@ jobs:
             exit 1
           }
 
-      - name: Create report and save logs # Критерий 3: Артефакты
+      - name: Create report and save logs
         if: always()
         shell: pwsh
         run: |
-          @"
-          # Deployment Test Report
-          - Date: $(Get-Date)
-          - Application: Healthy
-          - Database: Connected
-          - Data Consistency: Passed
-          "@ | Out-File -FilePath test-report.md -Encoding utf8
-
+          "# Deployment Test Report`n- Date: $(Get-Date)`n- Application: Healthy`n- Database: Connected`n- Data Consistency: Passed" | Out-File -FilePath test-report.md -Encoding utf8
           docker-compose logs > deployment-logs.txt
           docker ps -a > docker-ps.txt
           (Get-Content .env) -replace '=.*', '=***' | Out-File -FilePath .env.masked -Encoding utf8
 
-      - name: Upload artifacts # Критерий 3: Загрузка артефактов
+      - name: Upload artifacts
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -97,4 +81,3 @@ jobs:
             deployment-logs.txt
             docker-ps.txt
           retention-days: 30
-
