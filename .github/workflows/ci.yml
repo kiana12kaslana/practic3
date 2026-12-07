@@ -56,14 +56,15 @@ jobs:
           if ($web.StatusCode -ne 200) { exit 1 }
           Write-Host "Frontend is healthy"
 
-          $dbCount = (docker-compose exec -T db psql -U "${{ secrets.DB_USER }}" -d "${{ secrets.DB_NAME }}" -t -c "SELECT COUNT(*) FROM items;").Trim()
+          $dbRaw = (docker-compose exec -T db psql -U "${{ secrets.DB_USER }}" -d "${{ secrets.DB_NAME }}" -t -c "SELECT COUNT(*) FROM items;") | Out-String
+          $dbCount = [int]($dbRaw.Trim())
           $apiItems = Invoke-RestMethod -Uri "http://localhost:$port/api/items"
-          $apiCount = $apiItems.Count
+          $apiCount = [int]$apiItems.Count
 
           Write-Host "Database count: $dbCount"
           Write-Host "Web API count: $apiCount"
 
-          if ([int]$dbCount -eq [int]$apiCount -and [int]$dbCount -eq 2) {
+          if ($dbCount -eq $apiCount -and $dbCount -eq 2) {
             Write-Host "Data consistency test passed"
           } else {
             Write-Host "Data consistency test failed"
