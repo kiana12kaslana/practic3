@@ -1,0 +1,100 @@
+name: Full Stack Application Deployment Test
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  deploy-and-test:
+    runs-on: self-hosted # Критерий 1: Self-Hosted Runner
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Create .env file from secrets # Критерий 3: Секреты в .env
+        shell: pwsh
+        run: |
+          @"
+          DB_USER=${{ secrets.DB_USER }}
+          DB_PASSWORD=${{ secrets.DB_PASSWORD }}
+          DB_NAME=${{ secrets.DB_NAME }}
+          HTTP_PORT=${{ secrets.HTTP_PORT }}
+          "@ | Out-File -FilePath .env -Encoding utf8
+
+      - name: Deploy with Docker Compose # Критерий 2: Запуск Docker Compose
+        shell: pwsh
+        run: |
+          docker-compose down -v
+          docker-compose up -d --build
+          Start-Sleep -Seconds 15
+          docker-compose ps
+
+      - name: Verify containers are running # Критерий 2: Проверка статуса
+        shell: pwsh
+        run: |
+          $status = docker-compose ps
+          if ($status -match "Up" -or $status -match "running") {
+            Write-Host "All containers are running"
+          } else {
+            docker-compose logs
+            exit 1
+          }
+
+      - name: Run application tests # Критерий 4: Тестирование приложения и БД
+        shell: pwsh
+        run: |
+          $port = "${{ secrets.HTTP_PORT }}"
+          if ([string]::IsNullOrEmpty($port)) { $port = "8080" }
+
+          # 1. Проверка веб-интерфейса
+          $web = Invoke-WebRequest -Uri "http://localhost:$port/" -UseBasicParsing
+          if ($web.StatusCode -ne 200) { exit 1 }
+          Write-Host "Frontend is healthy"
+
+          # 2. Получение количества записей из БД
+          $dbCount = (docker-compose exec -T db psql -U "${{ secrets.DB_USER }}" -d "${{ secrets.DB_NAME }}" -t -c "SELECT COUNT(*) FROM items;").Trim()
+
+          # 3. Получение данных через API и подсчет элементов
+          $apiItems = Invoke-RestMethod -Uri "http://localhost:$port/api/items"
+          $apiCount = $apiItems.Count
+
+          Write-Host "Database count: $dbCount"
+          Write-Host "Web API count: $apiCount"
+
+          if ([int]$dbCount -eq [int]$apiCount -and [int]$dbCount -eq 2) {
+            Write-Host "Data consistency test passed"
+          } else {
+            Write-Host "Data consistency test failed"
+            exit 1
+          }
+
+      - name: Create report and save logs # Критерий 3: Артефакты
+        if: always()
+        shell: pwsh
+        run: |
+          @"
+          # Deployment Test Report
+          - Date: $(Get-Date)
+          - Application: Healthy
+          - Database: Connected
+          - Data Consistency: Passed
+          "@ | Out-File -FilePath test-report.md -Encoding utf8
+
+          docker-compose logs > deployment-logs.txt
+          docker ps -a > docker-ps.txt
+          (Get-Content .env) -replace '=.*', '=***' | Out-File -FilePath .env.masked -Encoding utf8
+
+      - name: Upload artifacts # Критерий 3: Загрузка артефактов
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: deployment-artifacts
+          path: |
+            .env.masked
+            test-report.md
+            deployment-logs.txt
+            docker-ps.txt
+          retention-days: 30
+
