@@ -1,0 +1,109 @@
+name: Build & Publish syspulse .deb to Nexus (APT)
+
+on:
+  push:
+    branches: ["release"]
+  workflow_dispatch:
+
+env:
+  GO_VERSION: "1.21"
+  APT_DIST: stable
+  APT_COMPONENT: main
+
+jobs:
+  build-publish-verify:
+    runs-on: self-hosted
+    defaults:
+      run:
+        shell: powershell
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+
+      - name: Build static Linux binary
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
+          $env:GOOS = "linux"
+          $env:GOARCH = "amd64"
+          $env:CGO_ENABLED = "0"
+          go build -o dist/syspulse .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Item dist/syspulse
+
+      - name: Package as .deb
+        id: pack
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PKG = "syspulse"
+          $content = Get-Content main.go -Raw
+          if ($content -match 'const Version = "([0-9.]+)"') {
+            $VER = $Matches[1]
+          } else {
+            Write-Error "Version not found in main.go"
+            exit 1
+          }
+          Write-Host "Building package $PKG version $VER"
+          "pkg_ver=$VER" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+          $ROOT = "build/${PKG}_${VER}"
+          New-Item -ItemType Directory -Path "$ROOT/DEBIAN", "$ROOT/usr/bin" -Force | Out-Null
+          Copy-Item "dist/syspulse" "$ROOT/usr/bin/$PKG"
+
+          $control = @(
+            "Package: $PKG",
+            "Version: $VER",
+            "Section: utils",
+            "Priority: optional",
+            "Architecture: amd64",
+            "Maintainer: DevOps Team <devops@example.com>",
+            "Description: Lightweight CLI tool for a system health snapshot",
+            " Reads /proc and reports uptime, load average and memory info.",
+            "Depends: libc6 (>= 2.17)"
+          ) -join "`n"
+          $control += "`n"
+          $utf8NoBom = New-Object System.Text.UTF8Encoding $false
+          [System.IO.File]::WriteAllText("$PWD/$ROOT/DEBIAN/control", $control, $utf8NoBom)
+
+          $debFile = "dist/${PKG}_${VER}_amd64.deb"
+          docker run --rm -v "${PWD}:/work" -w /work ubuntu:22.04 bash -c "chmod 755 ${ROOT}/usr/bin/${PKG} && dpkg-deb --build --root-owner-group ${ROOT} ${debFile} && dpkg -I ${debFile}"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "deb_path=$debFile" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Upload .deb to Nexus (APT deploy)
+        env:
+          NEXUS_HOST: ${{ secrets.NEXUS_HOST }}
+          NEXUS_USER: ${{ secrets.NEXUS_USER }}
+          NEXUS_PASSWORD: ${{ secrets.NEXUS_PASSWORD }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $DEB = Split-Path "${{ steps.pack.outputs.deb_path }}" -Leaf
+          $URL = "http://localhost:8081/repository/syspulse/deb/binary/$($env:APT_DIST)/$($env:APT_COMPONENT)/syspulse/binary/amd64/$DEB"
+          curl.exe --fail --silent --show-error --user "${NEXUS_USER}:${NEXUS_PASSWORD}" -H "Content-Type: application/vnd.debian.binary-package" --upload-file "${{ steps.pack.outputs.deb_path }}" "$URL"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host "Package $DEB deployed to Nexus APT repository 'syspulse'."
+
+      - name: Verify install via apt in Ubuntu container
+        env:
+          NEXUS_HOST: ${{ secrets.NEXUS_HOST }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          Write-Host "Installing syspulse from Nexus inside a clean ubuntu:22.04..."
+          $cmd = "set -euo pipefail; apt-get update -y; apt-get install -y --no-install-recommends ca-certificates curl || true; echo 'deb [trusted=yes] http://${NEXUS_HOST}:8081/repository/syspulse/ $($env:APT_DIST) $($env:APT_COMPONENT)' > /etc/apt/sources.list.d/syspulse.list; apt-get update; apt-get install -y syspulse; echo '---- package info ----'; dpkg -s syspulse | grep -E '^(Package|Version|Architecture)'; echo '---- run app ----'; syspulse --version; syspulse"
+          docker run --rm ubuntu:22.04 bash -c "$cmd"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host "Verification passed: syspulse installed from Nexus and runs correctly."
+
+      - name: Save .deb as artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: syspulse-deb
+          path: dist/*.deb
+          retention-days: 7
