@@ -84,9 +84,9 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $DEB = Split-Path "${{ steps.pack.outputs.deb_path }}" -Leaf
-          $URL = "http://localhost:8081/repository/syspulse/"
+          $URL = "http://localhost:8081/service/rest/v1/components?repository=syspulse"
           $AUTH = "$($env:NEXUS_USER):$($env:NEXUS_PASSWORD)"
-          curl.exe --fail --silent --show-error --user "$AUTH" -H "Content-Type: multipart/form-data" --form "file=@${{ steps.pack.outputs.deb_path }}" "$URL"
+          curl.exe --fail --silent --show-error --user "$AUTH" -F "apt.asset=@${{ steps.pack.outputs.deb_path }}" "$URL"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Write-Host "Package $DEB deployed to Nexus APT repository 'syspulse'."
 
