@@ -14,12 +14,17 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Create .env file from secrets
-        shell: pwsh
+        shell: powershell
         run: |
-          "DB_USER=${{ secrets.DB_USER }}`nDB_PASSWORD=${{ secrets.DB_PASSWORD }}`nDB_NAME=${{ secrets.DB_NAME }}`nHTTP_PORT=${{ secrets.HTTP_PORT }}" | Out-File -FilePath .env -Encoding utf8
+          @(
+            "DB_USER=${{ secrets.DB_USER }}",
+            "DB_PASSWORD=${{ secrets.DB_PASSWORD }}",
+            "DB_NAME=${{ secrets.DB_NAME }}",
+            "HTTP_PORT=${{ secrets.HTTP_PORT }}"
+          ) | Set-Content -Path .env -Encoding UTF8
 
       - name: Deploy with Docker Compose
-        shell: pwsh
+        shell: powershell
         run: |
           docker-compose down -v
           docker-compose up -d --build
@@ -27,7 +32,7 @@ jobs:
           docker-compose ps
 
       - name: Verify containers are running
-        shell: pwsh
+        shell: powershell
         run: |
           $status = docker-compose ps
           if ($status -match "Up" -or $status -match "running") {
@@ -38,7 +43,7 @@ jobs:
           }
 
       - name: Run application tests
-        shell: pwsh
+        shell: powershell
         run: |
           $port = "${{ secrets.HTTP_PORT }}"
           if ([string]::IsNullOrEmpty($port)) { $port = "8080" }
@@ -63,12 +68,19 @@ jobs:
 
       - name: Create report and save logs
         if: always()
-        shell: pwsh
+        shell: powershell
         run: |
-          "# Deployment Test Report`n- Date: $(Get-Date)`n- Application: Healthy`n- Database: Connected`n- Data Consistency: Passed" | Out-File -FilePath test-report.md -Encoding utf8
+          @(
+            "# Deployment Test Report",
+            "- Date: $(Get-Date)",
+            "- Application: Healthy",
+            "- Database: Connected",
+            "- Data Consistency: Passed"
+          ) | Set-Content -Path test-report.md -Encoding UTF8
+
           docker-compose logs > deployment-logs.txt
           docker ps -a > docker-ps.txt
-          (Get-Content .env) -replace '=.*', '=***' | Out-File -FilePath .env.masked -Encoding utf8
+          (Get-Content .env) -replace '=.*', '=***' | Set-Content -Path .env.masked -Encoding UTF8
 
       - name: Upload artifacts
         if: always()
