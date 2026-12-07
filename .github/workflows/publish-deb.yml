@@ -84,8 +84,9 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $DEB = Split-Path "${{ steps.pack.outputs.deb_path }}" -Leaf
-          $URL = "http://localhost:8081/repository/syspulse/deb/binary/$($env:APT_DIST)/$($env:APT_COMPONENT)/syspulse/binary/amd64/$DEB"
-          curl.exe --fail --silent --show-error --user "${NEXUS_USER}:${NEXUS_PASSWORD}" -H "Content-Type: application/vnd.debian.binary-package" --upload-file "${{ steps.pack.outputs.deb_path }}" "$URL"
+          $URL = "http://localhost:8081/repository/syspulse/"
+          $AUTH = "$($env:NEXUS_USER):$($env:NEXUS_PASSWORD)"
+          curl.exe --fail --silent --show-error --user "$AUTH" -H "Content-Type: multipart/form-data" --form "file=@${{ steps.pack.outputs.deb_path }}" "$URL"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Write-Host "Package $DEB deployed to Nexus APT repository 'syspulse'."
 
