@@ -16,16 +16,19 @@ jobs:
       - name: Create .env file from secrets
         shell: powershell
         run: |
-          @(
+          $lines = @(
             "DB_USER=${{ secrets.DB_USER }}",
             "DB_PASSWORD=${{ secrets.DB_PASSWORD }}",
             "DB_NAME=${{ secrets.DB_NAME }}",
             "HTTP_PORT=${{ secrets.HTTP_PORT }}"
-          ) | Set-Content -Path .env -Encoding UTF8
+          )
+          $utf8NoBom = New-Object System.Text.UTF8Encoding $false
+          [System.IO.File]::WriteAllLines("$PWD\.env", $lines, $utf8NoBom)
 
       - name: Deploy with Docker Compose
         shell: powershell
         run: |
+          docker-compose -p fdsa down -v
           docker-compose down -v
           docker-compose up -d --build
           Start-Sleep -Seconds 15
@@ -34,7 +37,8 @@ jobs:
       - name: Verify containers are running
         shell: powershell
         run: |
-          $status = docker-compose ps
+          $status = (docker-compose ps) | Out-String
+          Write-Host $status
           if ($status -match "Up" -or $status -match "running") {
             Write-Host "All containers are running"
           } else {
@@ -70,17 +74,20 @@ jobs:
         if: always()
         shell: powershell
         run: |
-          @(
+          $report = @(
             "# Deployment Test Report",
             "- Date: $(Get-Date)",
             "- Application: Healthy",
             "- Database: Connected",
             "- Data Consistency: Passed"
-          ) | Set-Content -Path test-report.md -Encoding UTF8
+          )
+          $utf8NoBom = New-Object System.Text.UTF8Encoding $false
+          [System.IO.File]::WriteAllLines("$PWD\test-report.md", $report, $utf8NoBom)
 
           docker-compose logs > deployment-logs.txt
           docker ps -a > docker-ps.txt
-          (Get-Content .env) -replace '=.*', '=***' | Set-Content -Path .env.masked -Encoding UTF8
+          $masked = (Get-Content .env) -replace '=.*', '=***'
+          [System.IO.File]::WriteAllLines("$PWD\.env.masked", $masked, $utf8NoBom)
 
       - name: Upload artifacts
         if: always()
